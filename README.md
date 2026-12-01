@@ -1,4 +1,4 @@
-﻿# ToyCut
+# ToyCut
 
 ToyCut is a small desktop video editor built with SDL3, OpenGL 3.3 Core, MLT 7, and BitGUI. Assemble one picture track with its original sound, mix in a soundtrack, and apply single-pass ToyFix shaders to individual clips. This first version works in memory and exports 1280 × 720, 25 fps H.264 video with 48 kHz stereo AAC audio.
 
@@ -26,10 +26,14 @@ The exporter chooses a new numbered MP4 next to the first clip. Edits and effect
 
 ## Build
 
-Clone with submodules, or run `git submodule update --init --recursive` in an existing checkout. Build with CMake 3.21+, a C++17 compiler, SDL3 development files, and desktop OpenGL.
+Clone with submodules, or run `git submodule update --init --recursive` in an existing checkout. Build with CMake 3.21+, Ninja, Clang with C++17 support, SDL3 development files, and desktop OpenGL.
 
-    cmake -S . -B build/app -DSDL3_DIR="<directory containing SDL3Config.cmake>"
-    cmake --build build/app --config Release
+    cmake --preset clang
+    cmake --build --preset clang
+
+The preset builds Release into `build/clang` using `clang` and `clang++`. On Windows, use an x64 developer shell that exposes the Windows SDK and C++ standard library to Clang, as in ToyFix.
+
+To build SDL from a checkout, pass `-DTOYCUT_SDL_SOURCE=/path/to/SDL` when configuring. For an installed SDL package outside the default search path, pass `-DSDL3_DIR=/path/to/SDL3Config-directory`.
 
 ToyCut loads the MLT 7 shared library at runtime. Supply the core and avformat modules, the standard MLT data and profiles, and an avformat build with the H.264 and AAC encoders. Linux can use a system installation. Set TOYCUT_MLT_DIR to the shared-library directory for a custom installation. MLT_REPOSITORY and MLT_DATA can identify its module and data directories.
 
@@ -37,7 +41,7 @@ On Windows, a portable Shotcut installation supplies a compatible runtime. Point
 
     $env:TOYCUT_MLT_DIR = 'C:\prg\Shotcut'
     $env:MLT_DATA = Join-Path $env:TOYCUT_MLT_DIR 'share\mlt'
-    .\build\app\Release\toycut.exe
+    .\build\clang\toycut.exe
 
 ## Command line
 
@@ -56,6 +60,6 @@ The MLT tractor supplies the picture playlist and mixed audio. Both preview and 
 
 With Python, ffmpeg and ffprobe on PATH, run the end-to-end export check against the built application:
 
-    python tests/export.py build/app/Release/toycut.exe
+    python tests/export.py build/clang/toycut.exe
 
 It generates two test tones and a moving picture, exports five seconds, checks both halves of the filtered image, and checks when each audio source is audible.
