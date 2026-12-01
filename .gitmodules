@@ -1,0 +1,3 @@
+[submodule "bitgui"]
+	path = bitgui
+	url = https://github.com/mandala-dev/bitgui.git

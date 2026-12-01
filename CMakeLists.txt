@@ -1,0 +1,17 @@
+cmake_minimum_required(VERSION 3.21)
+project(ToyCut LANGUAGES CXX)
+find_package(SDL3 CONFIG REQUIRED)
+find_package(OpenGL REQUIRED)
+set(BITGUI_GL_TARGET 33 CACHE STRING "ToyCut uses GL 3.3" FORCE)
+add_subdirectory(bitgui)
+add_executable(toycut src/main.cpp src/media.cpp src/render.cpp src/shader_source.cpp)
+target_compile_features(toycut PRIVATE cxx_std_17)
+target_link_libraries(toycut PRIVATE SDL3::SDL3 bitgui OpenGL::GL)
+add_custom_target(toycut_assets ALL
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/assets" "$<TARGET_FILE_DIR:toycut>/assets")
+set(TOYCUT_MLT_DIR "" CACHE PATH "Optional default MLT runtime directory")
+target_compile_definitions(toycut PRIVATE TOYCUT_DEFAULT_MLT_DIR="${TOYCUT_MLT_DIR}")
+if(WIN32)
+  add_custom_command(TARGET toycut POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    $<TARGET_RUNTIME_DLLS:toycut> $<TARGET_FILE_DIR:toycut> COMMAND_EXPAND_LISTS)
+endif()
