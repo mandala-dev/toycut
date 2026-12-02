@@ -65,3 +65,11 @@ With Python, ffmpeg and ffprobe on PATH, run the end-to-end export check against
     python tests/export.py build/clang/toycut.exe
 
 It generates two test tones and a moving picture, exports five seconds, checks both halves of the filtered image, and checks when each audio source is audible.
+
+## License
+
+You may copy, modify, and redistribute ToyCut's original code and project files under the GNU General Public License, either version 2 or (at your option) any later version (`GPL-2.0-or-later`). See [LICENSE](LICENSE).
+
+ToyCut loads a separately installed MLT 7 runtime. MLT licenses its framework under LGPL 2.1 and permits its plugins to use other licenses. ToyCut's H.264 exporter requests libx264 through MLT's avformat module, which uses FFmpeg. An FFmpeg build with GPL-licensed libx264 enabled is covered by the GPL. If you bundle a runtime, include the notices and meet the corresponding-source requirements for the exact binaries you distribute. See [MLT's copyright policy](https://github.com/mltframework/mlt_web/blob/master/CopyrightPolicy.md) and [FFmpeg's licensing guide](https://ffmpeg.org/legal.html).
+
+Third-party components retain their own terms. The bundled `assets/7x13B.bdf` font carries a public-domain notice. BitGUI is distributed under the [zlib license](bitgui/LICENSE).
