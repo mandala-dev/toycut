@@ -64,7 +64,7 @@ static Owner source(Timeline &t, const fs::path &path) {
                  "Cannot open media");
 }
 void Timeline::apply(Track track, std::vector<Clip> changed) {
-    auto &lane = track == Track::Picture ? picture : sound;
+    auto &lane = track == Track::Picture ? picture : sounds.at(int(track) - 1);
     std::sort(changed.begin(), changed.end(), [](const Clip &a, const Clip &b) { return a.start < b.start; });
     lane.swap(changed);
     try {
@@ -173,9 +173,13 @@ void Timeline::remove(Track track, int pos) {
 void Timeline::rebuild() {
     auto next = owned(m.tractor_new(), m.tractor_close, "Cannot create timeline");
     m.service_set_profile(m.tractor_service(next.get()), profile.get());
-    int end = std::max(picture.empty() ? 0 : picture.back().end(), sound.empty() ? 0 : sound.back().end());
-    for (auto track : {Track::Picture, Track::Sound}) {
-        if (track == Track::Sound && sound.empty())
+    int end = 0;
+    for (auto track : tracks)
+        if (!clips(track).empty())
+            end = std::max(end, clips(track).back().end());
+    int index = 0;
+    for (auto track : tracks) {
+        if (track != Track::Picture && clips(track).empty())
             continue;
         auto list = owned(m.playlist_new(profile.get()), m.playlist_close, "Cannot create track");
         int cursor = 0;
@@ -208,18 +212,18 @@ void Timeline::rebuild() {
         }
         blankTo(end);
         auto producer = m.playlist_producer(list.get());
-        if (track == Track::Sound)
+        if (track != Track::Picture)
             m.properties_set_int(m.producer_properties(producer), "hide", 1);
-        if (m.tractor_set_track(next.get(), producer, track == Track::Picture ? 0 : 1))
+        if (m.tractor_set_track(next.get(), producer, index))
             throw std::runtime_error("Cannot attach track");
-    }
-    if (!sound.empty()) {
+        if (index++ == 0)
+            continue;
         auto mix =
             owned(m.factory_transition(profile.get(), "mix", nullptr), m.transition_close, "MLT mix missing");
         auto props = m.transition_properties(mix.get());
         m.properties_set_int(props, "always_active", 1);
         m.properties_set_int(props, "sum", 1);
-        if (m.field_plant_transition(m.tractor_field(next.get()), mix.get(), 0, 1))
+        if (m.field_plant_transition(m.tractor_field(next.get()), mix.get(), 0, index - 1))
             throw std::runtime_error("Cannot mix tracks");
     }
     graph = std::move(next);

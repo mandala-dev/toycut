@@ -1,15 +1,15 @@
 # ToyCut
 
-ToyCut is a small desktop video editor built with SDL3, OpenGL 3.3 Core, MLT 7, and BitGUI. Assemble one picture track with its original sound, align clips on a separate sound track, and apply single-pass ToyFix shaders to individual clips. This first version works in memory and exports 1280 × 720, 25 fps H.264 video with 48 kHz stereo AAC audio.
+ToyCut is a small desktop video editor built with SDL3, OpenGL 3.3 Core, MLT 7, and BitGUI. Assemble one picture track with its original sound, layer clips on three independent sound tracks, and apply single-pass ToyFix shaders to individual clips. This first version works in memory and exports 1280 × 720, 25 fps H.264 video with 48 kHz stereo AAC audio.
 
 ## Use
 
-Drop a file onto PICTURE or SOUND at the desired time, or drop it in the preview to append to PICTURE. Drag a clip along its row to change its start. Clip edges snap to nearby edges on the opposite track. Clips on the same row occupy separate intervals. The ruler and playhead are shared by both rows. Export ends at the last clip on either row, with black picture or silence in gaps.
+Drop a file onto PICTURE or any of the three SOUND rows at the desired time, or drop it in the preview to append to PICTURE. Drag a clip along its row to change its start. Clip edges snap to nearby edges on other tracks. Clips on the same row occupy separate intervals. The ruler and playhead are shared by all rows. Export ends at the last clip on any row, with black picture or silence in gaps.
 
 | Action | Control |
 |---|---|
 | Play or pause | Space or Play |
-| Seek | Click either row or scrub the ruler below the clips |
+| Seek | Click any row or scrub the ruler below the clips |
 | Step one frame, jump to start | Left / Right, Home |
 | Move the clip under the playhead one frame | Select its row and press Shift + Left / Right |
 | Split the current clip | S |
@@ -48,7 +48,10 @@ On Windows, a portable Shotcut installation supplies a compatible runtime. Point
 
     toycut shot1.mp4 shot2.mp4 --audio music.wav
     toycut --video-at 50 shot.mp4 --audio-at 25 music.wav --audio-at 200 voice.wav
+    toycut scene.mp4 --audio dialogue.wav --audio-track 2 --audio music.wav --audio-track 3 --audio-at 50 footsteps.wav
     toycut shot.mp4 --effect look.shader --export preview.mp4 --frames 125
+
+Overlapping rows play together in preview and mix into one stereo track on export. Use `--audio-track 1`, `2`, or `3` to select the row for subsequent `--audio` and `--audio-at` inputs. The default is row 1.
 
 Placement arguments use zero-based project frames at 25 fps. When clips on one row would collide, placement uses the nearest available interval. Repeated --effect arguments build a stack on the first clip. Batch export uses a hidden GL window and requires a working graphics driver. An existing output path is refused.
 

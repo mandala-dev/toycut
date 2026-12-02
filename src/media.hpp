@@ -1,5 +1,6 @@
 #pragma once
 #include <SDL3/SDL.h>
+#include <array>
 #include <filesystem>
 #include <memory>
 #include <stdexcept>
@@ -82,16 +83,17 @@ struct Clip {
     int end() const { return start + length; }
     std::vector<Effect> effects;
 };
-enum class Track { Picture, Sound };
+enum class Track { Picture, Sound, Sound2, Sound3 };
+constexpr std::array tracks{Track::Picture, Track::Sound, Track::Sound2, Track::Sound3};
 struct Timeline {
     Mlt &m;
     Owner profile;
     std::vector<Clip> picture;
-    std::vector<Clip> sound;
+    std::array<std::vector<Clip>, tracks.size() - 1> sounds;
     Owner graph;
     int duration = 0;
     explicit Timeline(Mlt &api);
-    const std::vector<Clip> &clips(Track track) const { return track == Track::Picture ? picture : sound; }
+    const std::vector<Clip> &clips(Track track) const { return track == Track::Picture ? picture : sounds.at(int(track) - 1); }
     int add(Track track, const std::filesystem::path &path, int start = -1);
     int placement(Track track, int wanted, int length, int skip = -1) const;
     void move(Track track, int index, int start);

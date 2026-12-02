@@ -30,6 +30,7 @@ struct Options {
 };
 static Options options(int argc, char **argv) {
     Options opts;
+    Track sound = Track::Sound;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         auto value = [&]() {
@@ -37,15 +38,19 @@ static Options options(int argc, char **argv) {
                 throw std::runtime_error("Missing value for " + arg);
             return argv[i];
         };
-        if (arg == "--audio")
-            opts.media.push_back({Track::Sound, fs::u8path(value()), -1});
+        if (arg == "--audio-track") {
+            std::string number = value();
+            check(number == "1" || number == "2" || number == "3", "Expected audio track 1, 2, or 3");
+            sound = tracks[number[0] - '0'];
+        } else if (arg == "--audio")
+            opts.media.push_back({sound, fs::u8path(value()), -1});
         else if (arg == "--audio-at" || arg == "--video-at") {
             std::string number = value();
             size_t used = 0;
             int start = std::stoi(number, &used);
             check(start >= 0 && used == number.size(), "Expected a nonnegative start frame");
             opts.media.push_back(
-                {arg == "--audio-at" ? Track::Sound : Track::Picture, fs::u8path(value()), start});
+                {arg == "--audio-at" ? sound : Track::Picture, fs::u8path(value()), start});
         } else if (arg == "--effect")
             opts.effects.push_back(fs::u8path(value()));
         else if (arg == "--export")
@@ -202,7 +207,7 @@ static int run(const Options &opts, SDL_Window *win) {
     auto current = [&]() -> Clip * {
         int local;
         int idx = timeline.locate(pos, local);
-        return idx < 0 || lane == Track::Sound ? nullptr : &timeline.picture[idx];
+        return idx < 0 || lane != Track::Picture ? nullptr : &timeline.picture[idx];
     };
     auto seek = [&](int p) {
         audio.stop();
@@ -243,7 +248,8 @@ static int run(const Options &opts, SDL_Window *win) {
         audio.stop();
         if (!timeline.duration)
             return;
-        auto input = (timeline.picture.empty() ? timeline.sound : timeline.picture).front().path;
+        auto first = std::find_if(tracks.begin(), tracks.end(), [&](Track track) { return !timeline.clips(track).empty(); });
+        auto input = timeline.clips(*first).front().path;
         auto prefix = input.parent_path() / input.stem();
         fs::path out;
         for (int i = 1;; ++i) {
@@ -289,22 +295,30 @@ static int run(const Options &opts, SDL_Window *win) {
         scale.left = std::min(86, scale.right);
         return scale;
     };
+    constexpr int rowHeight = 28, rowBottom = 44;
+    constexpr int rowTop = rowBottom + rowHeight * int(tracks.size());
+    constexpr int extraHeight = rowHeight * (int(tracks.size()) - 2);
+    auto rowAt = [&](int y) { return tracks[(rowTop - 1 - y) / rowHeight]; };
     auto moveTarget = [&](const TimelineScale &scale, int x) {
         const auto &clip = timeline.clips(lane)[drag->index];
         int wanted = std::max(0, scale.frameAt(x) - drag->offset);
         int target = wanted;
         double distance = scale.positionAt(scale.left + 5) - scale.first;
-        for (const auto &other : timeline.clips(lane == Track::Sound ? Track::Picture : Track::Sound)) {
-            for (int edge : {other.start, other.end()})
-                for (int candidate : {edge, edge - clip.length}) {
-                    if (candidate < 0)
-                        continue;
-                    int delta = std::abs(wanted - candidate);
-                    if (delta <= distance) {
-                        target = candidate;
-                        distance = delta;
+        for (auto track : tracks) {
+            if (track == lane)
+                continue;
+            for (const auto &other : timeline.clips(track)) {
+                for (int edge : {other.start, other.end()})
+                    for (int candidate : {edge, edge - clip.length}) {
+                        if (candidate < 0)
+                            continue;
+                        int delta = std::abs(wanted - candidate);
+                        if (delta <= distance) {
+                            target = candidate;
+                            distance = delta;
+                        }
                     }
-                }
+            }
         }
         return timeline.placement(lane, target, clip.length, drag->index);
     };
@@ -324,12 +338,12 @@ static int run(const Options &opts, SDL_Window *win) {
                     auto point = pixel(e.drop.x, e.drop.y);
                     if (path.extension() == ".shader") {
                         lane = Track::Picture;
-                        if (point.second >= 70 && point.second < 103 && point.first >= scale.left)
+                        if (point.second >= rowTop - rowHeight && point.second < rowTop && point.first >= scale.left)
                             seek(scale.frameAt(point.first));
                         effect(path);
                     } else {
-                        bool onRow = point.second >= 44 && point.second < 103 && point.first >= scale.left;
-                        lane = point.second >= 44 && point.second < 70 ? Track::Sound : Track::Picture;
+                        bool onRow = point.second >= rowBottom && point.second < rowTop && point.first >= scale.left;
+                        lane = onRow ? rowAt(point.second) : Track::Picture;
                         seek(timeline.add(lane, path, onRow ? scale.frameAt(point.first) : -1));
                     }
                     last = -1;
@@ -395,9 +409,9 @@ static int run(const Options &opts, SDL_Window *win) {
                 }
                 if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT) {
                     auto [x, y] = pixel(e.button.x, e.button.y);
-                    if (x >= scale.left && y >= 28 && y < 103) {
+                    if (x >= scale.left && y >= 28 && y < rowTop) {
                         if (y >= 44)
-                            lane = y < 70 ? Track::Sound : Track::Picture;
+                            lane = rowAt(y);
                         int local;
                         int hit = timeline.locate(scale.frameAt(x), local, lane);
                         seek(scale.frameAt(x));
@@ -455,10 +469,10 @@ static int run(const Options &opts, SDL_Window *win) {
         }
         glClearColor(.055f, .065f, .075f, 1);
         glClear(GL_COLOR_BUFFER_BIT);
-        int previewH = std::max(1, h - 200);
+        int previewH = std::max(1, h - (200 + extraHeight));
         int pw = std::min(w - 32, previewH * 16 / 9), ph = pw * 9 / 16;
         if (timeline.duration)
-            renderer.show((w - pw) / 2, 174 + (previewH - ph) / 2, pw, ph);
+            renderer.show((w - pw) / 2, (174 + extraHeight) + (previewH - ph) / 2, pw, ph);
         else
             text("Drop a video here to begin", (w - 182) / 2, h / 2, w);
         glViewport(0, 0, w, h);
@@ -470,41 +484,41 @@ static int run(const Options &opts, SDL_Window *win) {
             buttons.push_back({x, y, bw, 23, std::move(label), std::move(action)});
             return x + bw + 5;
         };
-        int x = button(12, 134, audio.playing ? "Pause" : "Play", play);
-        x = button(x, 134, "Split", split);
-        x = button(x, 134, "+ Half invert", [&]() { effect(assets / "Half-Invert.shader"); });
-        x = button(x, 134, "Export MP4", save);
-        text(stamp(pos) + " / " + stamp(timeline.duration), x + 6, 141, w);
+        int x = button(12, (134 + extraHeight), audio.playing ? "Pause" : "Play", play);
+        x = button(x, (134 + extraHeight), "Split", split);
+        x = button(x, (134 + extraHeight), "+ Half invert", [&]() { effect(assets / "Half-Invert.shader"); });
+        x = button(x, (134 + extraHeight), "Export MP4", save);
+        text(stamp(pos) + " / " + stamp(timeline.duration), x + 6, (141 + extraHeight), w);
         auto *fx = active();
         if (fx) {
-            x = button(12, 106,
+            x = button(12, (106 + extraHeight),
                        "FX " + std::to_string(selected + 1) + "/" + std::to_string(current()->effects.size()),
                        [&]() {
                            if (active())
                                selected = (selected + 1) % current()->effects.size();
                        });
-            x = button(x, 106, fx->enabled ? "Bypass" : "Enable", [&]() {
+            x = button(x, (106 + extraHeight), fx->enabled ? "Bypass" : "Enable", [&]() {
                 auto *f = active();
                 if (!f)
                     return;
                 f->enabled = !f->enabled;
                 last = -1;
             });
-            x = button(x, 106, "Mix -", [&]() {
+            x = button(x, (106 + extraHeight), "Mix -", [&]() {
                 auto *f = active();
                 if (!f)
                     return;
                 f->mix = std::max(0.f, f->mix - .1f);
                 last = -1;
             });
-            x = button(x, 106, "Mix +", [&]() {
+            x = button(x, (106 + extraHeight), "Mix +", [&]() {
                 auto *f = active();
                 if (!f)
                     return;
                 f->mix = std::min(1.f, f->mix + .1f);
                 last = -1;
             });
-            x = button(x, 106, "Earlier", [&]() {
+            x = button(x, (106 + extraHeight), "Earlier", [&]() {
                 if (active() && selected > 0) {
                     auto &stack = current()->effects;
                     std::swap(stack[selected], stack[selected - 1]);
@@ -512,14 +526,14 @@ static int run(const Options &opts, SDL_Window *win) {
                     last = -1;
                 }
             });
-            text(fx->path.stem().u8string() + " " + std::to_string(int(fx->mix * 100 + .5)) + "%", x + 4, 113,
+            text(fx->path.stem().u8string() + " " + std::to_string(int(fx->mix * 100 + .5)) + "%", x + 4, (113 + extraHeight),
                  w);
         }
         const auto scale = timelineScale();
-        text("PICTURE", 12, 80, scale.left - 1);
-        text("SOUND", 12, 52, scale.left - 1);
-        for (auto track : {Track::Picture, Track::Sound}) {
-            int y = track == Track::Picture ? 72 : 44;
+        for (auto track : tracks) {
+            int y = rowTop - (int(track) + 1) * rowHeight;
+            std::string label = track == Track::Picture ? "PICTURE" : "SOUND " + std::to_string(int(track));
+            text(label, 12, y + 8, scale.left - 1);
             ui.rect(scale.left, y, scale.right - scale.left, 25, {.11f, .14f, .15f});
             const auto &clips = timeline.clips(track);
             for (int i = 0; i < int(clips.size()); ++i) {
@@ -540,7 +554,7 @@ static int run(const Options &opts, SDL_Window *win) {
             text(stamp(frame), x + 3, 31, scale.right);
         }
         if (timeline.duration)
-            ui.rect(scale.x(pos), 30, 2, 70, {1, .74f, .32f});
+            ui.rect(scale.x(pos), 30, 2, rowTop - 30, {1, .74f, .32f});
         if (drag && drag->moved)
             text("Start " + stamp(drag->target) + "  (frame " + std::to_string(drag->target) + ")", 12, 16,
                  w - 12);
