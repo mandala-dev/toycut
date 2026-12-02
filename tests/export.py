@@ -12,8 +12,8 @@ def run(*args):
     return subprocess.check_output(args)
 
 
-def frame(path):
-    return run("ffmpeg", "-v", "error", "-ss", "2", "-i", path, "-frames:v", "1",
+def frame(path, time=2):
+    return run("ffmpeg", "-v", "error", "-ss", str(time), "-i", path, "-frames:v", "1",
                "-vf", "scale=96:54", "-pix_fmt", "rgb24", "-f", "rawvideo", "-")
 
 
@@ -54,7 +54,24 @@ def test(executable, shader):
             assert tone_strength(samples, 440) > 0.02, "Missing camera audio"
             assert (tone_strength(samples, 880) > 0.02) == music_expected, "Unexpected soundtrack duration"
 
+        aligned = base / "aligned.mp4"
+        run(executable, "--video-at", "50", source, "--audio-at", "25", music,
+            "--audio-at", "225", music, "--export", aligned)
+        count = run("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                    "stream=nb_frames", "-of", "csv=p=0", aligned)
+        assert int(count) == 325, "Final audio clip must extend export"
+        for time, visible in ((1.96, False), (2, True), (7.96, True), (8, False)):
+            assert (max(frame(aligned, time)) > 20) == visible, "Picture gap or cut is misplaced"
+        for time, camera, soundtrack in ((0.25, False, False), (1.25, False, True),
+                                          (2.25, True, True), (6.25, True, False),
+                                          (8.25, False, False), (9.25, False, True)):
+            samples = array.array("f")
+            samples.frombytes(run("ffmpeg", "-v", "error", "-ss", str(time), "-i", aligned, "-t", "0.5",
+                                  "-vn", "-ac", "1", "-ar", "48000", "-f", "f32le", "-"))
+            assert (tone_strength(samples, 440) > 0.02) == camera
+            assert (tone_strength(samples, 880) > 0.02) == soundtrack
+
 
 if __name__ == "__main__":
-    test(Path(sys.argv[1]).resolve(), Path(__file__).resolve().parents[1] / "assets/Half-Invert.shadertoy")
+    test(Path(sys.argv[1]).resolve(), Path(__file__).resolve().parents[1] / "assets/Half-Invert.shader")
     print("Verified five-second export, effect placement, and both audio sources.")

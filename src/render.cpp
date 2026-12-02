@@ -126,7 +126,14 @@ void Renderer::process(Timeline &t, Handle f, int pos, bool readback) {
     gl->BindFramebuffer(GL_FRAMEBUFFER, fbo);
     glViewport(0, 0, w, h);
     int input = 0, local = 0;
-    const auto &clip = t.picture.at(t.locate(pos, local));
+    int index = t.locate(pos, local);
+    if (index < 0) {
+        warning.clear();
+        result = textures[0];
+        gl->BindFramebuffer(GL_FRAMEBUFFER, 0);
+        return;
+    }
+    const auto &clip = t.picture[index];
     warning.clear();
     for (const auto &effect : clip.effects) {
         if (!effect.enabled || effect.mix == 0)

@@ -1,5 +1,6 @@
 #include "media.hpp"
 #include <algorithm>
+#include <limits>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -62,106 +63,157 @@ static Owner source(Timeline &t, const fs::path &path) {
     return owned(t.m.factory_producer(t.profile.get(), "loader", path.u8string().c_str()), t.m.producer_close,
                  "Cannot open media");
 }
-void Timeline::append(const fs::path &path) {
+void Timeline::apply(Track track, std::vector<Clip> changed) {
+    auto &lane = track == Track::Picture ? picture : sound;
+    std::sort(changed.begin(), changed.end(), [](const Clip &a, const Clip &b) { return a.start < b.start; });
+    lane.swap(changed);
+    try {
+        rebuild();
+    } catch (...) {
+        lane.swap(changed);
+        throw;
+    }
+}
+
+int Timeline::placement(Track track, int wanted, int length, int skip) const {
+    // Find the closest start in the free intervals, allowing a clip to cross its neighbours.
+    const auto &lane = clips(track);
+    int left = 0, best = -1;
+    auto consider = [&](int right) {
+        if (right - left < length)
+            return;
+        int candidate = std::clamp(wanted, left, right - length);
+        if (best < 0 || std::abs(candidate - wanted) < std::abs(best - wanted))
+            best = candidate;
+    };
+    wanted = std::max(0, wanted);
+    for (int i = 0; i < int(lane.size()); ++i) {
+        if (i == skip)
+            continue;
+        consider(lane[i].start);
+        left = lane[i].end();
+    }
+    consider(std::numeric_limits<int>::max());
+    if (best < 0)
+        throw std::runtime_error("No space for clip");
+    return best;
+}
+int Timeline::add(Track track, const fs::path &path, int start) {
     auto producer = source(*this, path);
     int length = m.producer_get_playtime(producer.get());
     if (length < 1)
         throw std::runtime_error("Empty media");
-    picture.push_back({path, 0, length, {}});
-    try {
-        rebuild();
-    } catch (...) {
-        picture.pop_back();
-        throw;
-    }
+    auto lane = clips(track);
+    if (start < 0)
+        start = lane.empty() ? 0 : lane.back().end();
+    start = placement(track, start, length);
+    lane.push_back({path, 0, length, start, {}});
+    apply(track, std::move(lane));
+    return start;
 }
-void Timeline::soundtrack(const fs::path &path) {
-    auto old = sound;
-    sound = path;
-    try {
-        rebuild();
-    } catch (...) {
-        sound = old;
-        throw;
-    }
-}
-int Timeline::locate(int pos, int &local) const {
-    local = pos;
-    for (int i = 0; i < int(picture.size()); ++i) {
-        if (local < picture[i].length)
+int Timeline::locate(int pos, int &local, Track track) const {
+    const auto &lane = clips(track);
+    for (int i = 0; i < int(lane.size()); ++i) {
+        if (pos >= lane[i].start && pos < lane[i].end()) {
+            local = pos - lane[i].start;
             return i;
-        local -= picture[i].length;
+        }
     }
+    local = 0;
     return -1;
 }
-void Timeline::split(int pos) {
-    int local;
-    int i = locate(pos, local);
-    if (i < 0 || local == 0)
+void Timeline::move(Track track, int index, int start) {
+    auto lane = clips(track);
+    auto &clip = lane.at(index);
+    start = placement(track, start, clip.length, index);
+    if (clip.start == start)
         return;
-    auto tail = picture[i];
+    clip.start = start;
+    apply(track, std::move(lane));
+}
+void Timeline::split(Track track, int pos) {
+    int local;
+    int i = locate(pos, local, track);
+    if (i < 0 || !local)
+        return;
+    auto lane = clips(track);
+    auto tail = lane[i];
+    tail.start = pos;
     tail.first += local;
     tail.length -= local;
-    picture.insert(picture.begin() + i + 1, tail);
-    picture[i].length = local;
-    try {
-        rebuild();
-    } catch (...) {
-        picture[i].length += tail.length;
-        picture.erase(picture.begin() + i + 1);
-        throw;
-    }
+    lane[i].length = local;
+    lane.push_back(tail);
+    apply(track, std::move(lane));
 }
-void Timeline::trim(int pos, bool fromStart) {
+void Timeline::trim(Track track, int pos, bool fromStart) {
     int local;
-    int i = locate(pos, local);
+    int i = locate(pos, local, track);
     if (i < 0)
         return;
-    auto old = picture[i];
-    if (fromStart) {
-        picture[i].first += local;
-        picture[i].length -= local;
-    } else
-        picture[i].length = local + 1;
-    try {
-        rebuild();
-    } catch (...) {
-        picture[i] = std::move(old);
-        throw;
-    }
+    auto lane = clips(track);
+    int removed = fromStart ? local : lane[i].length - local - 1;
+    if (fromStart)
+        lane[i].first += local;
+    lane[i].length -= removed;
+    for (size_t j = i + 1; j < lane.size(); ++j)
+        lane[j].start -= removed;
+    apply(track, std::move(lane));
 }
-void Timeline::remove(int pos) {
+void Timeline::remove(Track track, int pos) {
     int local;
-    int i = locate(pos, local);
+    int i = locate(pos, local, track);
     if (i < 0)
         return;
-    auto old = picture[i];
-    picture.erase(picture.begin() + i);
-    try {
-        rebuild();
-    } catch (...) {
-        picture.insert(picture.begin() + i, std::move(old));
-        throw;
-    }
+    auto lane = clips(track);
+    for (size_t j = i + 1; j < lane.size(); ++j)
+        lane[j].start -= lane[i].length;
+    lane.erase(lane.begin() + i);
+    apply(track, std::move(lane));
 }
 void Timeline::rebuild() {
     auto next = owned(m.tractor_new(), m.tractor_close, "Cannot create timeline");
     m.service_set_profile(m.tractor_service(next.get()), profile.get());
-    auto list = owned(m.playlist_new(profile.get()), m.playlist_close, "Cannot create picture track");
-    int end = 0;
-    for (const auto &clip : picture) {
-        auto p = source(*this, clip.path);
-        if (m.playlist_append_io(list.get(), p.get(), clip.first, clip.first + clip.length - 1))
-            throw std::runtime_error("Cannot append clip");
-        end += clip.length;
+    int end = std::max(picture.empty() ? 0 : picture.back().end(), sound.empty() ? 0 : sound.back().end());
+    for (auto track : {Track::Picture, Track::Sound}) {
+        if (track == Track::Sound && sound.empty())
+            continue;
+        auto list = owned(m.playlist_new(profile.get()), m.playlist_close, "Cannot create track");
+        int cursor = 0;
+        Owner black(nullptr, m.producer_close);
+        auto blankTo = [&](int frame) {
+            int gap = frame - cursor;
+            if (gap <= 0)
+                return;
+            int error;
+            if (track == Track::Picture) {
+                if (!black) {
+                    black = owned(m.factory_producer(profile.get(), "loader", "color:black"),
+                                  m.producer_close, "Missing MLT color producer");
+                    auto props = m.producer_properties(black.get());
+                    m.properties_set_int(props, "length", end);
+                    m.properties_set_int(props, "out", end - 1);
+                }
+                error = m.playlist_append_io(list.get(), black.get(), 0, gap - 1);
+            } else
+                error = m.playlist_blank(list.get(), gap - 1);
+            if (error)
+                throw std::runtime_error("Cannot insert timeline gap");
+        };
+        for (const auto &clip : clips(track)) {
+            blankTo(clip.start);
+            auto producer = source(*this, clip.path);
+            if (m.playlist_append_io(list.get(), producer.get(), clip.first, clip.first + clip.length - 1))
+                throw std::runtime_error("Cannot append clip");
+            cursor = clip.end();
+        }
+        blankTo(end);
+        auto producer = m.playlist_producer(list.get());
+        if (track == Track::Sound)
+            m.properties_set_int(m.producer_properties(producer), "hide", 1);
+        if (m.tractor_set_track(next.get(), producer, track == Track::Picture ? 0 : 1))
+            throw std::runtime_error("Cannot attach track");
     }
-    if (m.tractor_set_track(next.get(), m.playlist_producer(list.get()), 0))
-        throw std::runtime_error("Picture track failed");
     if (!sound.empty()) {
-        auto p = source(*this, sound);
-        m.properties_set_int(m.producer_properties(p.get()), "hide", 1);
-        if (m.tractor_set_track(next.get(), p.get(), 1))
-            throw std::runtime_error("Audio track failed");
         auto mix =
             owned(m.factory_transition(profile.get(), "mix", nullptr), m.transition_close, "MLT mix missing");
         auto props = m.transition_properties(mix.get());

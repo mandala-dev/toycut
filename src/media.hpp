@@ -49,6 +49,7 @@ struct Mlt {
     FN(Handle, playlist_new, Handle);
     FN(Handle, playlist_producer, Handle);
     FN(int, playlist_append_io, Handle, Handle, int, int);
+    FN(int, playlist_blank, Handle, int);
     FN(void, playlist_close, Handle);
     FN(int, frame_get_image, Handle, unsigned char **, int *, int *, int *, int);
     FN(int, frame_get_audio, Handle, void **, int *, int *, int *, int *);
@@ -77,23 +78,28 @@ struct Effect {
 };
 struct Clip {
     std::filesystem::path path;
-    int first, length;
+    int first, length, start;
+    int end() const { return start + length; }
     std::vector<Effect> effects;
 };
+enum class Track { Picture, Sound };
 struct Timeline {
     Mlt &m;
     Owner profile;
     std::vector<Clip> picture;
-    std::filesystem::path sound;
+    std::vector<Clip> sound;
     Owner graph;
     int duration = 0;
     explicit Timeline(Mlt &api);
-    void append(const std::filesystem::path &path);
-    void soundtrack(const std::filesystem::path &path);
-    void split(int frame);
-    void trim(int pos, bool fromStart);
-    void remove(int pos);
+    const std::vector<Clip> &clips(Track track) const { return track == Track::Picture ? picture : sound; }
+    int add(Track track, const std::filesystem::path &path, int start = -1);
+    int placement(Track track, int wanted, int length, int skip = -1) const;
+    void move(Track track, int index, int start);
+    void split(Track track, int frame);
+    void trim(Track track, int pos, bool fromStart);
+    void remove(Track track, int pos);
+    void apply(Track track, std::vector<Clip> changed);
     void rebuild();
     Owner frame(int pos);
-    int locate(int pos, int &local) const;
+    int locate(int pos, int &local, Track track = Track::Picture) const;
 };
